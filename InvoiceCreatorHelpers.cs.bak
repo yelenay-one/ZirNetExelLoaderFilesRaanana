@@ -1,0 +1,611 @@
+using System;
+using System.ComponentModel;
+using System.Collections;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.Common;
+using System.Data.OleDb;
+using System.IO;
+using System.Globalization;
+using System.Text;
+using System.Configuration;
+using System.Web.UI.WebControls;
+
+using System.Runtime.InteropServices;
+using Microsoft.Office.Interop.Excel;
+using System.Reflection;
+
+using ZirNetExelLoader.ZirNet;
+using ZirNetExelLoader.Properties;
+
+namespace Import.ImportCommon
+{
+    public partial class InvoiceClass
+    {
+        #region Helpers
+
+
+        void InvoiceCreater(CrmService service, new_sapakim entity, string makor, int makorN, SortedDictionary<string, InvoiceData> dataTransporter)
+        {
+
+            invoicesLoaded = dataTransporter.Count;
+
+            #region Create Invoice
+
+            //set today's date 
+            int _Month = DateTime.Today.Month;
+            int _Year = DateTime.Today.Year;
+            int _Day = DateTime.Today.Day;
+
+
+            foreach (KeyValuePair<string, InvoiceData> kvpInvoice in dataTransporter)
+            {
+
+                //create invoice 
+                invoice newInvoice = new invoice();
+
+                newInvoice.customerid = new Customer();
+                newInvoice.customerid.Value = new Guid(defaultCustomerGuid);
+                newInvoice.customerid.type = "account";
+                newInvoice.customerid.name = "11111111";
+
+                newInvoice.pricelevelid = new Lookup();
+                newInvoice.pricelevelid.Value = new Guid(defaultPriceListGuid);
+                newInvoice.pricelevelid.type = "pricelevel";
+                newInvoice.pricelevelid.name = "'מחירון ברירת מחדל'";
+
+                newInvoice.transactioncurrencyid = new Lookup();
+                newInvoice.transactioncurrencyid.Value = new Guid(defaultCurrencyGuid);
+                newInvoice.transactioncurrencyid.name = "'שקל חדש'";
+                newInvoice.transactioncurrencyid.type = "transactioncurrency";
+
+                newInvoice.new_sapak = new Lookup();
+                newInvoice.new_sapak.Value = entity.new_sapakimid.Value;
+                newInvoice.new_sapak.type = "new_sapakim";
+                newInvoice.new_sapak.name = entity.new_name;
+
+
+                //
+                newInvoice.description = discription;
+                string invoiceName = kvpInvoice.Value.InvoiceName;
+                newInvoice.name = invoiceName;
+                newInvoice.new_misparheshbonit = kvpInvoice.Key.ToString();
+
+                try
+                {
+                    invoiceDate = DateTime.Parse(kvpInvoice.Value.TaarihHisbonit);
+                }
+                catch (FormatException)
+                {
+                    provider = new CultureInfo("es-ES");
+                    invoiceDate = DateTime.Parse(kvpInvoice.Value.TaarihHisbonit, provider);
+                }
+                newInvoice.new_taarihheshbonit = new CrmDateTime();
+                newInvoice.new_taarihheshbonit = Factory.ConvertToCRMDateTime(invoiceDate);
+
+
+                newInvoice.new_makorheshbonit = new Picklist();
+                newInvoice.new_makorheshbonit.name = makor;
+                newInvoice.new_makorheshbonit.Value = makorN;
+
+
+                DateTime DayOfTheMonth = new DateTime(_Year, _Month, _Day);
+                newInvoice.new_taarihklitatkovetz = Factory.ConvertToCRMDateTime(DayOfTheMonth);
+                //newInvoice.new_taarihklitatkovetz.date = DateTime.Today.Date.ToString();
+
+
+
+                CrmMoney cm = new CrmMoney();
+                cm.Value = Factory.ConvertStr_Dec(kvpInvoice.Value.Freihtammount);
+                newInvoice.freightamount = cm;
+
+                newInvoice.statuscode = new Status();
+                newInvoice.statuscode.Value = 200004;
+                newInvoice.statuscode.name = "חשבונית מקובץ";
+
+                newInvoice.ownerid = new Owner();
+                newInvoice.ownerid.Value = currentUser.systemuserid.Value;
+                newInvoice.ownerid.name = currentUser.fullname;
+                newInvoice.ownerid.type = "systemuser";// "owner";
+
+
+                Guid invoiceGuid = service.Create(newInvoice);
+
+                //create invoice details for current invoice 
+                if (invoiceDate == DateTime.Today) invoiceDate = new DateTime(1900, 1, 1);
+                InvoiceDetailsCreater(service, invoiceGuid, invoiceName, kvpInvoice.Value.Details, invoiceDate);
+
+            }
+            #endregion Create Invoice
+        }
+
+        void InvoiceDetailsCreater(CrmService service, Guid invoiceGuid, string invoiceName, SortedDictionary<string, InvoiceDetailsData> invoiceDetailsParams, DateTime invoiceDate)
+        {
+            #region CreateInvoceDetails
+
+            #region Declarations
+
+            decimal collectZikuyMaam = 0;
+            string carId = null;
+            DateTime fromDate;
+            DateTime toDate;
+            DateTime taarihTipul;
+            SortedDictionary<string, string> invoiceParams = null;
+            account driverOfX_period = new account();
+            new_costcenter costcenterOfX_period = new new_costcenter();
+            DateTime tempDate = DateTime.MinValue;
+
+            //keep current car's kilometrag
+            decimal kilometrag = 0;
+
+            #endregion Declarations
+
+
+
+
+            foreach (KeyValuePair<string, InvoiceDetailsData> kvpInvoiceDetails in invoiceDetailsParams)
+            {
+                invoicedetail invoiceDetail = new invoicedetail();
+                //used for updated in hasala and hatima
+                new_hashala hasalaEntity = null;
+                new_hatima hatimaEntity = null;
+
+                //find car by carN & create lookup for car in invoice detail
+                string carN = Factory.LicensePlateCorrector(kvpInvoiceDetails.Value.CarN);
+
+                //if it's המצאת חשבון מפורט so we have no car =>  carN = 0
+                if (carN != "0")
+                {
+                    invoiceParams = new SortedDictionary<string, string>();
+                    invoiceParams.Add("new_name", carN);
+                    BusinessEntityCollection car = Factory.BusinessEntityByAttribute(service, EntityName.new_kartisrehev, invoiceParams);
+                    if (car.BusinessEntities.Length > 0)
+                    {
+                        new_kartisrehev entity = (new_kartisrehev)car.BusinessEntities[0];
+
+                        invoiceDetail.new_rehev = new Lookup();
+                        invoiceDetail.new_rehev.Value = entity.new_kartisrehevid.Value;
+                        invoiceDetail.new_rehev.name = entity.new_name;
+                        invoiceDetail.new_rehev.type = "new_kartisrehev";
+                        //carID
+                        carId = entity.new_kartisrehevid.Value.ToString();
+                        //kilometrag
+                        if (entity.new_kilometers != null) kilometrag = entity.new_kilometers.Value;
+                        else kilometrag = 0;
+                    }
+                    else
+                    {
+                        //we need try for case of key duplication
+                        try
+                        {
+                            //prepare info for log file
+                            invoiceContent.Add(invoiceNumber + "_" + carN, " קליטת חישבונית מספר  " + invoiceNumber + " ' נכשלה מהסיבה הבאה: רכב " + carN + "  לא קיים");
+                        }
+                        catch (Exception) { }
+                        //scip forward
+                        continue;
+                    }
+
+
+                    //taarih Tipul
+                    if (kvpInvoiceDetails.Value.TaarihTipul != null)
+                    {
+                        try
+                        {
+                            taarihTipul = DateTime.Parse(kvpInvoiceDetails.Value.TaarihTipul);
+                        }
+                        catch (FormatException)
+                        {
+                            provider = new CultureInfo("es-ES");
+                            taarihTipul = DateTime.Parse(kvpInvoiceDetails.Value.TaarihTipul, provider);
+                        }
+
+                        invoiceDetail.new_taarihtipul = Factory.ConvertToCRMDateTime(taarihTipul);
+                        tempDate = taarihTipul;
+
+
+
+                        //find driver of X-Period and cost center
+                        //string driverGuid = GetDriverOfX_period(service, carId, kvpInvoiceDetails.Value.TaarihTipul);
+                        string driverGuid = GetDriverOfX_period(service, carId, taarihTipul.ToString(), out hasalaEntity, out hatimaEntity);
+
+                        if (driverGuid != "")
+                        {
+                            invoiceParams = null;
+                            invoiceParams = new SortedDictionary<string, string>();
+                            invoiceParams.Add("accountid", driverGuid);
+                            BusinessEntityCollection driver = Factory.BusinessEntityByAttribute(service, EntityName.account, invoiceParams);
+                            if (driver.BusinessEntities.Length > 0)
+                            {
+                                driverOfX_period = driver.BusinessEntities[0] as account;
+
+                                invoiceDetail.new_naagbehashala = new Lookup();
+                                invoiceDetail.new_naagbehashala.Value = driverOfX_period.accountid.Value;
+                                invoiceDetail.new_naagbehashala.name = driverOfX_period.name;
+                                invoiceDetail.new_naagbehashala.type = "account";
+
+                                if (hatimaEntity != null)
+                                {
+                                    invoiceDetail.new_hatima = new Lookup();
+                                    invoiceDetail.new_hatima.Value = hatimaEntity.new_hatimaid.Value;
+                                }
+                                else if (hasalaEntity != null)
+                                {
+                                    invoiceDetail.new_hashhala = new Lookup();
+                                    invoiceDetail.new_hashhala.Value = hasalaEntity.new_hashalaid.Value;
+                                }
+
+                                invoiceDetail.new_shemhanaag = driverOfX_period.new_shemprati + " " + driverOfX_period.new_shemmishpaha;
+
+                                invoiceDetail.new_zakay = new CrmBoolean();
+                                if (driverOfX_period.new_zakay != null) invoiceDetail.new_zakay.Value = driverOfX_period.new_zakay.Value;
+                                else invoiceDetail.new_zakay.Value = false;
+                                //find cost center of x-period for current driver
+                                invoiceParams = null;
+                                invoiceParams = new SortedDictionary<string, string>();
+                                invoiceParams.Add("new_nahag", driverGuid);
+
+                                BusinessEntity cc = Factory.SpecifyOFPeriod_OfAttr(service, "new_costcenter", kvpInvoiceDetails.Value.TaarihTipul, invoiceParams);
+                                if (cc != null)
+                                {
+                                    costcenterOfX_period = cc as new_costcenter;
+                                    invoiceDetail.new_costcenter = costcenterOfX_period.new_name;
+                                }
+                            }
+                        }
+                    }
+
+                    //if taarihTipull is null => use taarihHishbonit as taarihTipul & don't find any driver
+                    else
+                    {
+                        invoiceDetail.new_taarihtipul = Factory.ConvertToCRMDateTime(invoiceDate);
+                        invoiceDetail.new_costcenter = "111111111";
+                    }
+
+                }//end check for carN = 0;
+
+                //set default unit
+                invoiceDetail.uomid = new Lookup();
+                invoiceDetail.uomid.Value = new Guid(defaultUnitGuid);
+                invoiceDetail.uomid.type = "uom";
+                invoiceDetail.uomid.name = "יחידה";
+
+
+                //find product by name & create lookup for product in invoice detail
+                string productName = kvpInvoiceDetails.Value.ProductName;
+
+                invoiceParams = new SortedDictionary<string, string>();
+                invoiceParams.Add("name", productName);
+                BusinessEntityCollection prod = Factory.BusinessEntityByAttribute(service, EntityName.product, invoiceParams);
+                if (prod.BusinessEntities.Length > 0)
+                {
+                    product entity = (product)prod.BusinessEntities[0];
+
+                    invoiceDetail.productid = new Lookup();
+                    invoiceDetail.productid.Value = entity.productid.Value;
+                    invoiceDetail.productid.type = "product";
+                    invoiceDetail.productid.name = entity.name;
+                }
+
+                else
+                {
+                    //we need try for case of key duplication
+                    try
+                    {
+                        //prepare info for log file
+                        invoiceContent.Add(invoiceNumber + "_" + productName, " קליטת חישבונית מספר " + invoiceNumber + "' נכשלה מהסיבה הבאה: מוצר " + productName + " לא קיים");
+                    }
+                    catch (Exception) { }
+                    //scip forward
+                    continue;
+                }
+
+                //tax & price compensation proccessing
+
+                //price
+                if (kvpInvoiceDetails.Value.PricePerUnit >= 0)
+                {
+                    invoiceDetail.priceperunit = new CrmMoney();
+                    invoiceDetail.priceperunit.Value = kvpInvoiceDetails.Value.PricePerUnit;
+
+                }
+                else
+                {
+                    invoiceDetail.new_zikuy_mehir_leehida = new CrmMoney();
+                    invoiceDetail.new_zikuy_mehir_leehida.Value = kvpInvoiceDetails.Value.PricePerUnit;
+
+                    //set check box for compensation(zikuy)
+                    invoiceDetail.new_zikuy = new CrmBoolean();
+                    invoiceDetail.new_zikuy.Value = true;
+
+                }
+
+                //tax
+                if (kvpInvoiceDetails.Value.Tax >= 0)
+                {
+                    invoiceDetail.tax = new CrmMoney();
+                    invoiceDetail.tax.Value = kvpInvoiceDetails.Value.Tax;
+
+
+                }
+                else
+                {
+                    invoiceDetail.new_zikuy_maam = new CrmMoney();
+                    invoiceDetail.new_zikuy_maam.Value = kvpInvoiceDetails.Value.Tax;
+
+                    //set check box for compensation(zikuy)
+                    invoiceDetail.new_zikuy = new CrmBoolean();
+                    invoiceDetail.new_zikuy.Value = true;
+
+                    //preparing data to update Invoice
+                    collectZikuyMaam += kvpInvoiceDetails.Value.Tax;
+                }
+                //END of tax & price compensation proccessing 
+
+                invoiceDetail.new_kamutsahhakol = new CrmDecimal();
+                invoiceDetail.new_kamutsahhakol.Value = kvpInvoiceDetails.Value.KamutSaahakol;
+
+                invoiceDetail.quantity = new CrmDecimal();
+                invoiceDetail.quantity.Value = 1;
+
+                //delek & sonol invoice details special part
+                if (kvpInvoiceDetails.Value.ShemTahana != null)
+                {
+                    invoiceDetail.new_shemtahana = kvpInvoiceDetails.Value.ShemTahana;
+                    invoiceDetail.new_mispartahanaa = kvpInvoiceDetails.Value.MesparTahana;
+
+                    invoiceDetail.new_sugdelekpic = new Picklist();
+                    invoiceDetail.new_sugdelekpic.Value = kvpInvoiceDetails.Value.SugDelekPKvalue;
+
+                    invoiceDetail.new_klitatdalkan = new CrmBoolean();
+                    invoiceDetail.new_klitatdalkan.Value = true;
+
+                    invoiceDetail.new_sugpeula = new CrmNumber();
+                    invoiceDetail.new_sugpeula.Value = kvpInvoiceDetails.Value.SugPaula;
+
+                    //update kilometrag in rehev
+                    if (kvpInvoiceDetails.Value.SugPaula != 420)
+                    {
+                        invoiceDetail.new_kilometers = new CrmDecimal();
+                        invoiceDetail.new_kilometers.Value = kvpInvoiceDetails.Value.Kilometrag;
+
+                        //update rehev                    
+                        if (kilometrag < kvpInvoiceDetails.Value.Kilometrag)
+                        {
+                            invoiceParams = null;
+                            invoiceParams = new SortedDictionary<string, string>();
+                            invoiceParams.Add("carId", carId);
+                            invoiceParams.Add("kilometrag", kvpInvoiceDetails.Value.Kilometrag.ToString());
+                            Factory.UpdateEntity(service, "new_kartisrehev", invoiceParams);
+                        }
+
+                        if (hatimaEntity != null)
+                        {
+                            decimal kilometrajUsabilty = kvpInvoiceDetails.Value.Kilometrag - hatimaEntity.new_kilometraj_behatima.Value;
+                            decimal sumKilometrage = 0;
+                            invoiceParams = null;
+                            invoiceParams = new SortedDictionary<string, string>();
+                            invoiceParams.Add("new_hatimaid", hatimaEntity.new_hatimaid.Value.ToString());
+
+                            if (kilometrajUsabilty > hatimaEntity.new_totalkmuse.Value)
+                            {
+                                invoiceParams.Add("new_totalkmuse", hatimaEntity.new_totalkmuse.Value.ToString());
+                            }
+
+                            DateTime hatimaFromDate = Convert.ToDateTime(hatimaEntity.new_metaarih.Value);
+                            if (tempDate != DateTime.MinValue)
+                            {
+                                int yearInterval = 0;
+                                while (hatimaFromDate.AddYears(yearInterval) < tempDate)
+                                {
+                                    yearInterval++;
+                                }
+                                if (yearInterval == 0)
+                                {
+                                    sumKilometrage = kilometrajUsabilty;
+                                }
+                                else
+                                {
+                                    invoicedetail inv = new invoicedetail();
+                                    BusinessEntityCollection bec = Factory.GetAttributeBetweenDates(service, carId, "new_rehev", EntityName.invoicedetail.ToString(), "new_taarihtipul", hatimaFromDate.AddYears(yearInterval - 1), hatimaFromDate.AddYears(yearInterval));
+                                    if (bec.BusinessEntities.Length > 0)
+                                    {
+                                        invoicedetail invSum = (invoicedetail)bec.BusinessEntities[bec.BusinessEntities.Length - 1];
+                                        sumKilometrage = kvpInvoiceDetails.Value.Kilometrag - invSum.new_kilometers.Value;
+                                    }
+                                }
+                            }
+                            if(sumKilometrage > hatimaEntity.new_yearkmuse.Value)
+                            {
+                                invoiceParams.Add("new_yearkmuse", sumKilometrage.ToString());
+                            }
+                            try
+                            {
+                                Factory.UpdateEntity(service, EntityName.new_hatima.ToString(), invoiceParams);
+                            }
+                            catch
+                            {
+
+                            }
+                        }
+                    }
+                }
+
+
+                invoiceDetail.invoiceid = new Lookup();
+                invoiceDetail.invoiceid.Value = invoiceGuid;
+                invoiceDetail.invoiceid.type = "invoice";
+                invoiceDetail.invoiceid.name = invoiceName;
+
+                //take care about elbar  && new-kopol 5 special products
+                if (kvpInvoiceDetails.Value.SpecialProducts != null && kvpInvoiceDetails.Value.IsAvis == false)
+                {
+                    invoiceDetail.new_maam_schirut = new CrmMoney();
+                    invoiceDetail.new_maam_schirut.Value = kvpInvoiceDetails.Value.SpecialProducts["new_maam_schirut"];
+
+                    invoiceDetail.new_lelo_maam = new CrmMoney();
+                    invoiceDetail.new_lelo_maam.Value = kvpInvoiceDetails.Value.SpecialProducts["new_lelo_maam"];
+
+                    invoiceDetail.new_maam_achzaka = new CrmMoney();
+                    invoiceDetail.new_maam_achzaka.Value = kvpInvoiceDetails.Value.SpecialProducts["new_maam_achzaka"];
+
+                    invoiceDetail.new_achzaka = new CrmMoney();
+                    invoiceDetail.new_achzaka.Value = kvpInvoiceDetails.Value.SpecialProducts["new_achzaka"];
+
+                    invoiceDetail.new_schirut = new CrmMoney();
+                    invoiceDetail.new_schirut.Value = kvpInvoiceDetails.Value.SpecialProducts["new_schirut"];
+                }
+
+                //take care about Avis special products
+                if (kvpInvoiceDetails.Value.SpecialProducts != null && kvpInvoiceDetails.Value.IsAvis == true)
+                {
+
+                    invoiceDetail.new_avisschirut = new CrmMoney();
+                    invoiceDetail.new_avisschirut.Value = kvpInvoiceDetails.Value.SpecialProducts["new_avisschirut"];
+
+                    invoiceDetail.new_hefreshschirut = new CrmMoney();
+                    invoiceDetail.new_hefreshschirut.Value = kvpInvoiceDetails.Value.SpecialProducts["new_hefreshschirut"];
+
+                    invoiceDetail.new_avisachzaka = new CrmMoney();
+                    invoiceDetail.new_avisachzaka.Value = kvpInvoiceDetails.Value.SpecialProducts["new_avisachzaka"];
+
+                    invoiceDetail.new_hefreshachzaka = new CrmMoney();
+                    invoiceDetail.new_hefreshachzaka.Value = kvpInvoiceDetails.Value.SpecialProducts["new_hefreshachzaka"];
+
+                    invoiceDetail.new_insurence = new CrmMoney();
+                    invoiceDetail.new_insurence.Value = kvpInvoiceDetails.Value.SpecialProducts["new_insurence"];
+
+                    invoiceDetail.new_agratrishui = new CrmMoney();
+                    invoiceDetail.new_agratrishui.Value = kvpInvoiceDetails.Value.SpecialProducts["new_agratrishui"];
+
+                    invoiceDetail.new_ribit = new CrmMoney();
+                    invoiceDetail.new_ribit.Value = kvpInvoiceDetails.Value.SpecialProducts["new_ribit"];
+
+                    invoiceDetail.new_avismaamschirut = new CrmMoney();
+                    invoiceDetail.new_avismaamschirut.Value = kvpInvoiceDetails.Value.SpecialProducts["new_avismaamschirut"];
+
+                    invoiceDetail.new_avismaamhefreshschirut = new CrmMoney();
+                    invoiceDetail.new_avismaamhefreshschirut.Value = kvpInvoiceDetails.Value.SpecialProducts["new_avismaamhefreshschirut"];
+
+                    invoiceDetail.new_avismaamachzaka = new CrmMoney();
+                    invoiceDetail.new_avismaamachzaka.Value = kvpInvoiceDetails.Value.SpecialProducts["new_avismaamachzaka"];
+
+                    invoiceDetail.new_maamhefreshachzaka = new CrmMoney();
+                    invoiceDetail.new_maamhefreshachzaka.Value = kvpInvoiceDetails.Value.SpecialProducts["new_maamhefreshachzaka"];
+
+                    invoiceDetail.new_maamribit = new CrmMoney();
+                    invoiceDetail.new_maamribit.Value = kvpInvoiceDetails.Value.SpecialProducts["new_maamribit"];
+
+                    if (kvpInvoiceDetails.Value.PricePerUnit >= 0)
+                    {
+                        invoiceDetail.tax = new CrmMoney();
+                        invoiceDetail.tax.Value = kvpInvoiceDetails.Value.Tax;
+
+                        invoiceDetail.priceperunit = new CrmMoney();
+                        invoiceDetail.priceperunit.Value = kvpInvoiceDetails.Value.PricePerUnit;
+
+                        //set check box for compensation(zikuy)
+                        invoiceDetail.new_zikuy = new CrmBoolean();
+                        invoiceDetail.new_zikuy.Value = false;
+
+                    }
+                    else
+                    {
+                        invoiceDetail.new_zikuy_maam = new CrmMoney();
+                        invoiceDetail.new_zikuy_maam.Value = kvpInvoiceDetails.Value.Tax;
+
+                        //set check box for compensation(zikuy)
+                        invoiceDetail.new_zikuy = new CrmBoolean();
+                        invoiceDetail.new_zikuy.Value = true;
+
+                        invoiceDetail.new_zikuy_mehir_leehida = new CrmMoney();
+                        invoiceDetail.new_zikuy_mehir_leehida.Value = kvpInvoiceDetails.Value.PricePerUnit;
+                    }
+                }
+
+                invoiceDetail.description = kvpInvoiceDetails.Value.DescriptionInvDetails;
+
+                Guid invoiceDetailGuid = service.Create(invoiceDetail);
+
+            }
+
+            //update invoice for zikuiMaam
+            if (collectZikuyMaam < 0)
+            {
+
+            }
+
+            #endregion CreateInvoceDetails
+        }
+
+        /// <summary>
+        /// Checks if car numbet exist in crm
+        /// </summary>
+        /// <param name="service">crm service</param>
+        /// <param name="carN">car number</param>
+        /// <returns>true if exist false otherwise</returns>
+        private bool CheckIsCarExistInCRM(CrmService service, string carN)
+        {
+            SortedDictionary<string, string> invoiceParams = new SortedDictionary<string, string>();
+            invoiceParams.Add("new_name", carN);
+            BusinessEntityCollection car = Factory.BusinessEntityByAttribute(service, EntityName.new_kartisrehev, invoiceParams);
+            if (car.BusinessEntities.Length > 0)
+            {
+                return true;
+            }
+            else
+            {
+                //we need try for case of key duplication
+                try
+                {
+                    //prepare info for log file
+                    invoiceContent.Add(invoiceNumber + "_" + carN, " קליטת חישבונית מספר  " + invoiceNumber + " ' נכשלה מהסיבה הבאה: רכב " + carN + "  לא קיים");
+                    return false;
+                }
+                catch (Exception) { }
+            }
+            return false;
+        }
+
+        #endregion Helpers
+
+        private string GetDriverOfX_period(CrmService service, string carId, string taarihTipul, out new_hashala o_hasala, out new_hatima o_hatima)
+        {
+            //removed because never been used - Yair
+            //DateTime fromDate = new DateTime();
+            //DateTime toDate = new DateTime();
+            string driverGuid = "";
+            o_hasala = null;
+            o_hatima = null;
+
+            SortedDictionary<string, string> invoiceParams = new SortedDictionary<string, string>();
+            invoiceParams.Add("new_rehev1", carId);
+            BusinessEntity hashala = Factory.SpecifyOFPeriod_OfAttr(service, "new_hashala", taarihTipul, invoiceParams);
+
+            if (hashala != null)
+            {
+                new_hashala hashalaEntity = hashala as new_hashala;
+                driverGuid = hashalaEntity.new_teudatzeut.Value.ToString();
+                o_hasala = hashalaEntity;
+                return driverGuid;
+            }
+            else
+            {
+                invoiceParams = null;
+                invoiceParams = new SortedDictionary<string, string>();
+                invoiceParams.Add("new_hatima", carId);
+                BusinessEntity hatima = Factory.SpecifyOFPeriod_OfAttr(service, "new_hatima", taarihTipul, invoiceParams);
+                if (hatima != null)
+                {
+                    new_hatima hatimaEntity = hatima as new_hatima;
+                    driverGuid = hatimaEntity.new_teudatzehut.Value.ToString();
+                    o_hatima = hatimaEntity;
+                    return driverGuid;
+                }
+
+            }
+            return driverGuid;
+        }
+
+    }
+}

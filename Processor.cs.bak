@@ -1,0 +1,1377 @@
+using System;
+using System.Text;
+using System.IO;
+using System.Data;
+using System.Web;
+using System.Collections;
+using System.Collections.Generic;
+using System.Web.Services;
+using System.Web.Services.Protocols;
+using System.ComponentModel;
+
+using System.Data.SqlClient;
+using System.Configuration;
+using System.Reflection;
+
+using ZirNetExelLoader;
+using ZirNetExelLoader.ZirNet;
+using System.Globalization;
+using System.Threading;
+
+public static class Factory
+{
+
+
+    #region Getservice
+
+    internal static CrmService GetCrmService(string orgName, string serverName, string serviceUrl)
+    {
+
+        CrmAuthenticationToken authToken = new CrmAuthenticationToken();
+        authToken.AuthenticationType = 0;
+        authToken.OrganizationName = orgName;
+
+        CrmService service = new CrmService();
+        service.Credentials = System.Net.CredentialCache.DefaultCredentials;
+
+        //service.UseDefaultCredentials = true;
+        service.CrmAuthenticationTokenValue = authToken;
+        service.Url = serviceUrl;
+
+        return service;
+        //Microsoft.Win32.RegistryKey regkey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\MSCRM");
+
+        //service.Url = String.Concat(regkey.GetValue("ServerUrl").ToString(), "/2007/crmservice.asmx"); 
+    }
+
+    internal static CrmService GetCrmService()
+    {
+        CrmAuthenticationToken token = new CrmAuthenticationToken();
+        token.AuthenticationType = 0;
+        token.OrganizationName = ConfigurationManager.AppSettings.Get("CRMOrganization");
+        string CRMServiceURL = ConfigurationManager.AppSettings.Get("CRMServiceURL");
+        CrmService service = new CrmService();
+        service.CrmAuthenticationTokenValue = token;
+        service.Url = CRMServiceURL;
+        service.Credentials = System.Net.CredentialCache.DefaultCredentials;
+        //service.Credentials = new System.Net.NetworkCredential(ConfigurationManager.AppSettings.Get("CRMUser"), ConfigurationManager.AppSettings.Get("CRMPassword"), ConfigurationManager.AppSettings.Get("CRMDomain"));
+        return service;
+    }
+
+    internal static ZirNetExelLoader.ZirNetMetadata.MetadataService GetMetadataService()
+    {
+        ZirNetExelLoader.ZirNetMetadata.CrmAuthenticationToken token = new ZirNetExelLoader.ZirNetMetadata.CrmAuthenticationToken();
+        String organizationName = ConfigurationManager.AppSettings.Get("CRMOrganization");
+        String serverUrl = ConfigurationManager.AppSettings.Get("MetadataServiceURL");
+        token.AuthenticationType = 0;
+        token.OrganizationName = organizationName;
+        ZirNetExelLoader.ZirNetMetadata.MetadataService service = new ZirNetExelLoader.ZirNetMetadata.MetadataService();
+        service.CrmAuthenticationTokenValue = token;
+        service.Url = serverUrl;
+        service.Credentials = System.Net.CredentialCache.DefaultCredentials;
+        //service.PreAuthenticate = false;
+        //service.Credentials = new System.Net.NetworkCredential(ConfigurationManager.AppSettings.Get("CRMUser"), ConfigurationManager.AppSettings.Get("CRMPassword"), ConfigurationManager.AppSettings.Get("CRMDomain"));
+        return service;
+    }
+
+    #endregion Getservice
+
+
+    #region CreateUpdate
+
+    internal static void UpdateEntity(CrmService service, string entityName, SortedDictionary<string, string> dProp)
+    {            
+
+        switch (entityName)
+        {
+            case "invoice":
+                {
+  
+                    invoice inv = new invoice();
+
+                    inv.new_maam = new CrmDecimal();
+                    inv.new_maam.Value = Factory.ConvertStr_Dec(dProp["new_maam"]);
+                    inv.invoiceid = new Key();
+                    inv.invoiceid.Value = new Guid(dProp["invoiceid"]);
+
+                    TargetUpdateInvoice updateInvTarget = new TargetUpdateInvoice();
+                    updateInvTarget.Invoice = inv;
+
+                    UpdateRequest update = new UpdateRequest();
+                    update.Target = updateInvTarget;
+
+                    UpdateResponse updateR = (UpdateResponse)service.Execute(update);
+                }
+                break;
+
+            case "new_kartisrehev":
+                {
+                    new_kartisrehev car = new new_kartisrehev();
+
+                    car.new_kilometers = new CrmDecimal();
+                    car.new_kilometers.Value = Factory.ConvertStr_Dec(dProp["kilometrag"]);
+
+                    car.new_kartisrehevid = new Key();
+                    car.new_kartisrehevid.Value = new Guid(dProp["carId"]);
+
+                    TargetUpdateNew_KartisRehev updareCar = new TargetUpdateNew_KartisRehev();
+                    updareCar.New_KartisRehev = car;
+
+                    UpdateRequest update = new UpdateRequest();
+                    update.Target = updareCar;
+
+                    UpdateResponse updateR = (UpdateResponse)service.Execute(update);
+                }
+                break;
+            case "new_hatima":
+                {
+                    new_hatima hatima = new new_hatima();
+                    if(!String.IsNullOrEmpty(dProp["new_totalkmuse"]))
+                    {
+                        hatima.new_totalkmuse = new CrmDecimal();
+                        hatima.new_totalkmuse.Value = Factory.ConvertStr_Dec(dProp["new_totalkmuse"]);
+                    }
+                    if(!String.IsNullOrEmpty(dProp["new_yearkmuse"]))
+                    {
+                        hatima.new_yearkmuse = new CrmDecimal();
+                        hatima.new_yearkmuse.Value = Factory.ConvertStr_Dec(dProp["new_yearkmuse"]);
+                    }
+                    hatima.new_hatimaid = new Key();
+                    hatima.new_hatimaid.Value = new Guid(dProp["new_hatimaid"]);
+
+                    TargetUpdateNew_Hatima updateHatima = new TargetUpdateNew_Hatima();
+                    updateHatima.New_Hatima = hatima;
+                    UpdateRequest update = new UpdateRequest();
+                    update.Target = updateHatima;
+                    UpdateResponse updateR = (UpdateResponse)service.Execute(update);
+                }
+                break;
+        }       
+              
+    }
+
+    #endregion CreateUpdate
+
+
+    #region Queries
+
+    //suitable for Htima, Hahsla, CostCenter entities
+    internal static BusinessEntity SpecifyOFPeriod_OfAttrOld(CrmService service, string entityType, string taarihTipul, SortedDictionary<string, string> attr_value)
+    {       
+
+        BusinessEntity result = null;
+        BusinessEntityCollection coll = null;
+        int i = 0;
+
+        try
+        {
+            //from < x < to
+            ConditionExpression cond1 = new ConditionExpression();
+            cond1.AttributeName = "new_metaarih";
+            cond1.Operator = ConditionOperator.OnOrAfter;
+            cond1.Values = new string[] { taarihTipul };
+
+
+            ConditionExpression cond2 = new ConditionExpression();
+            cond2.AttributeName = "new_adtaarih";
+            cond2.Operator = ConditionOperator.OnOrBefore;
+            cond2.Values = new string[] { taarihTipul };
+
+            ConditionExpression[] conditionsOfTime = { cond1, cond2 };
+
+            FilterExpression filterOfTimeCond = new FilterExpression();
+            filterOfTimeCond.FilterOperator = LogicalOperator.And;
+            filterOfTimeCond.Conditions = conditionsOfTime;
+
+
+             //from < x < null(no date value)
+            ConditionExpression cond3 = new ConditionExpression();
+            cond3.AttributeName = "new_metaarih";
+            cond3.Operator = ConditionOperator.OnOrAfter;
+            cond3.Values = new string[] { taarihTipul };
+
+
+            ConditionExpression cond4 = new ConditionExpression();
+            cond4.AttributeName = "new_adtaarih";
+            cond4.Operator = ConditionOperator.Null;
+
+            ConditionExpression[] conditionsOfOpenTime = { cond3, cond4 };
+
+            FilterExpression filterOfOpenTimeCond = new FilterExpression();
+            filterOfOpenTimeCond.FilterOperator = LogicalOperator.And;
+            filterOfOpenTimeCond.Conditions = conditionsOfOpenTime;
+
+
+             //WHOLE filter of to dates conditions
+            FilterExpression WholeTimeFilter= new FilterExpression();
+            WholeTimeFilter.FilterOperator = LogicalOperator.Or;
+            WholeTimeFilter.Filters = new FilterExpression[] { filterOfOpenTimeCond, filterOfTimeCond };
+
+
+
+            //guid or other strong attribute will give us correct entity
+            ConditionExpression[] conditions = new ConditionExpression[attr_value.Count];
+
+            //creating condition genery
+            foreach (KeyValuePair<string, string> kvp in attr_value)
+            {
+                //KeyValuePair<string,string>  key = TakeByIndex(0, attr_value);
+
+
+
+                conditions[i] = new ConditionExpression();
+                conditions[i].AttributeName = kvp.Key.ToString();
+                conditions[i].Operator = ConditionOperator.Equal;
+                conditions[i].Values = new string[] { kvp.Value.ToString() };
+                i++;
+
+            }
+
+            FilterExpression filterOfDynamicAttr = new FilterExpression();
+            filterOfDynamicAttr.FilterOperator = LogicalOperator.And;
+            filterOfDynamicAttr.Conditions = conditions;
+
+            //FINAL filter
+            FilterExpression filter = new FilterExpression();
+            filter.FilterOperator = LogicalOperator.And;
+            filter.Filters = new FilterExpression[] { WholeTimeFilter, filterOfDynamicAttr };
+
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = entityType;
+            query.Criteria = filter;
+
+            coll = service.RetrieveMultiple(query);
+
+            if (coll.BusinessEntities.Length > 0)
+            {
+                return coll.BusinessEntities[0];
+            }
+
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            throw new Exception("Wrong plugin execution!\n" + s.Message + "\n" + s.StackTrace + s.Data);
+        }
+
+        return result;    
+    }
+
+    internal static BusinessEntity SpecifyOFPeriod_OfAttr(CrmService service, string entityType, string _taarihTipul, SortedDictionary<string, string> attr_value)
+    {
+        CultureInfo provider = Thread.CurrentThread.CurrentCulture;
+
+        BusinessEntity result = null;
+        BusinessEntityCollection coll = null;
+        int i = 0;
+
+        try
+        {
+
+            //guid or other strong attribute will give us correct entity
+            ConditionExpression[] conditions = new ConditionExpression[attr_value.Count];
+
+            //creating condition genery
+            foreach (KeyValuePair<string, string> kvp in attr_value)
+            {
+                //KeyValuePair<string,string>  key = TakeByIndex(0, attr_value);
+
+
+
+                conditions[i] = new ConditionExpression();
+                conditions[i].AttributeName = kvp.Key.ToString();
+                conditions[i].Operator = ConditionOperator.Equal;
+                conditions[i].Values = new string[] { kvp.Value.ToString() };
+                i++;
+
+            }
+
+            FilterExpression filter= new FilterExpression();
+            filter.FilterOperator = LogicalOperator.And;
+            filter.Conditions = conditions;
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = entityType;
+            query.Criteria = filter;
+
+            coll = service.RetrieveMultiple(query);
+
+            if (coll.BusinessEntities.Length > 0)
+            {
+                
+                
+                DateTime fromDate = new DateTime();
+                DateTime toDate = new DateTime();
+                DateTime taarihTipul = new DateTime();
+
+                foreach (BusinessEntity be in coll.BusinessEntities)
+                {
+
+                    switch (entityType)
+                    {
+                        case "new_hashala":
+                            {
+                                #region new_hashala
+                                new_hashala entity = be as new_hashala;
+                               
+                                if (entity != null)
+                                {
+                                    try
+                                    {
+                                        fromDate = DateTime.Parse(entity.new_metaarih.Value);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        fromDate = new DateTime(1900, 2, 2);
+                                    }
+
+                                    try
+                                    {
+                                        toDate = DateTime.Parse(entity.new_adtaarih.Value);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        toDate = new DateTime(2999, 1, 1);
+                                    }
+
+                                    try
+                                    {
+                                        taarihTipul = DateTime.Parse(_taarihTipul);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        toDate = new DateTime(2999, 1, 1);
+                                    }
+
+
+
+                                    if (fromDate <= taarihTipul && taarihTipul <= toDate)
+                                    {
+                                        return be;
+                                    }
+                                }
+                                #endregion new_hashala
+
+                            } break;
+
+                        case "new_hatima":
+                            {
+                                #region new_hatima
+                                new_hatima entity = be as new_hatima;
+
+                                if (entity != null)
+                                {
+                                    try
+                                    {
+                                        fromDate = DateTime.Parse(entity.new_metaarih.Value);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        fromDate = new DateTime(1900, 2, 2);
+                                    }
+
+                                    try
+                                    {
+                                        toDate = DateTime.Parse(entity.new_adtaarih.Value);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        toDate = new DateTime(2999, 1, 1);
+                                    }
+
+                                    try
+                                    {
+                                        taarihTipul = DateTime.Parse(_taarihTipul);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        toDate = new DateTime(2999, 1, 1);
+                                    }
+
+
+
+                                    if (fromDate <= taarihTipul && taarihTipul <= toDate)
+                                    {
+                                        return be;
+                                    }
+                                }
+                                #endregion new_hatima
+
+                            } break;
+
+                        case "new_costcenter":
+                            {
+                                #region new_costcenter
+                                new_costcenter entity = be as new_costcenter;
+
+                                if (entity != null)
+                                {
+                                    try
+                                    {
+                                        fromDate = DateTime.Parse(entity.new_metaarih.Value);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        fromDate = new DateTime(1900, 2, 2);
+                                    }
+
+                                    try
+                                    {
+                                        toDate = DateTime.Parse(entity.new_adtaarih.Value);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        toDate = new DateTime(2999, 1, 1);
+                                    }
+
+                                    try
+                                    {
+                                        taarihTipul = DateTime.Parse(_taarihTipul);//,provider);
+                                    }
+                                    catch
+                                    {
+                                        toDate = new DateTime(2999, 1, 1);
+                                    }
+
+
+
+                                    if (fromDate <= taarihTipul && taarihTipul <= toDate)
+                                    {
+                                        return be;
+                                    }                                   
+                                }
+                                #endregion new_costcenter
+
+                            } break;
+
+
+                    }
+
+
+
+  
+                }
+            }
+
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            throw new Exception("Wrong plugin execution!\n" + s.Message + "\n" + s.StackTrace + s.Data);
+        }
+
+        return result;
+    }
+
+    internal static bool IfEntityExists(CrmService service, string invoiceNumber , EntityName entityName, string attrName)
+    {
+        bool answer = false;
+
+        BusinessEntityCollection result = null;
+
+        try
+        {
+            ConditionExpression cond = new ConditionExpression();
+            cond.AttributeName = attrName;
+            cond.Operator = ConditionOperator.Equal;
+            cond.Values = new string[] { invoiceNumber };
+            ConditionExpression[] conditions = { cond };
+
+            FilterExpression filter = new FilterExpression();
+            filter.FilterOperator = LogicalOperator.And;
+            filter.Conditions = conditions;
+
+
+
+            //ColumnSet columns = new ColumnSet();
+
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = entityName.ToString();
+            query.Criteria = filter;
+
+           
+            result = service.RetrieveMultiple(query);
+
+            if (result.BusinessEntities.Length > 0)
+            {
+                answer = true;
+            }
+
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            throw new Exception("Wrong plugin execution!\n" + s.Message + "\n" + s.StackTrace + s.Data);
+        }
+
+
+        return answer;
+    }
+
+    internal static BusinessEntityCollection BusinessEntityByAttribute(CrmService service, EntityName entityName, SortedDictionary<string, string> attr_value)
+    {
+
+        BusinessEntityCollection result = null;
+        int i = 0;
+       // string cond = null;
+
+        try
+        {
+
+            ConditionExpression[] conditions = new ConditionExpression[attr_value.Count];
+
+            //creating condition genery
+            foreach (KeyValuePair<string, string> kvp in attr_value)
+            {
+                //KeyValuePair<string,string>  key = TakeByIndex(0, attr_value);
+                 
+                
+
+                conditions[i] = new ConditionExpression();
+                conditions[i].AttributeName = kvp.Key.ToString();
+                conditions[i].Operator = ConditionOperator.Equal;
+                conditions[i].Values = new string[] { kvp.Value.ToString() };
+                i++;
+               
+            }
+
+
+            FilterExpression filter = new FilterExpression();
+            filter.FilterOperator = LogicalOperator.And;
+            filter.Conditions = conditions;
+
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = entityName.ToString();
+            query.Criteria = filter;
+
+            result = service.RetrieveMultiple(query);
+
+
+            return result;
+
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            return result;
+        }
+
+        /* catching:
+         * System.Net.Sockets.SocketException: Only one usage of each socket address 
+         * (protocol/network address/port) is normally permitted
+        */
+        catch (System.Net.Sockets.SocketException)
+        {
+            return result;
+        }
+
+
+    }
+
+    internal static BusinessEntityCollection GetAttributeBetweenDates(CrmService service, string carId, string attrName, string entityName, string dateAtrr, DateTime fromDate, DateTime tillDate)
+    {
+        BusinessEntityCollection result = null;
+        try
+        {
+            ConditionExpression cond = new ConditionExpression();
+            cond.AttributeName = attrName;
+            cond.Operator = ConditionOperator.Equal;
+            cond.Values = new string[] { carId };
+
+            ConditionExpression condDates = new ConditionExpression();
+            cond.AttributeName = dateAtrr;
+            cond.Operator = ConditionOperator.Between;
+            cond.Values = new string[] { ConvertToCRMDateTime(fromDate).Value, ConvertToCRMDateTime(tillDate).Value };
+
+
+            ConditionExpression[] conditions = { cond, condDates };
+
+            FilterExpression filter = new FilterExpression();
+            filter.FilterOperator = LogicalOperator.And;
+            filter.Conditions = conditions;
+
+            //ColumnSet columns = new ColumnSet();
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = entityName;
+            query.Criteria = filter;
+
+            result = service.RetrieveMultiple(query);
+            return result;
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            throw new Exception("Wrong plugin execution!\n" + s.Message + "\n" + s.StackTrace + s.Data);
+        }
+    }
+
+    internal static BusinessEntityCollection GetAll(CrmService service, string attrName, string entityName)
+    {
+        BusinessEntityCollection result = null;
+
+        try
+        {
+            ConditionExpression cond = new ConditionExpression();
+            cond.AttributeName = attrName;
+            cond.Operator = ConditionOperator.NotNull;
+            //cond.Values = new string[] { id.ToString() };
+
+
+
+            ConditionExpression[] conditions = { cond };
+
+            FilterExpression filter = new FilterExpression();
+            filter.FilterOperator = LogicalOperator.And;
+            filter.Conditions = conditions;
+
+
+
+            //ColumnSet columns = new ColumnSet();
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = entityName;
+            query.Criteria = filter;
+
+            result = service.RetrieveMultiple(query);
+
+            return result;
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            throw new Exception("Wrong plugin execution!\n" + s.Message + "\n" + s.StackTrace + s.Data);
+        }
+    }
+
+    internal static bool IfExistsInvoiceDetail(CrmService service, string invoiceNumber, string carNumber, out SortedDictionary<string, string> invoiceParams)
+    {
+        #region Declarations
+
+        string invoiceN = invoiceNumber;
+        string carN = carNumber;
+        SortedDictionary<string, string> attr_value;
+        BusinessEntityCollection result;
+
+        #endregion Declarations
+
+        //find invoice GUID - we're sure it exists - checked in priviose function call
+        attr_value = new SortedDictionary<string, string>();
+        attr_value.Add("new_misparheshbonit", invoiceN);
+
+        result = Factory.BusinessEntityByAttribute(service, EntityName.invoice, attr_value);
+        invoice entity = null;
+
+        if (result.BusinessEntities.Length > 0)
+        {
+            entity = (invoice)result.BusinessEntities[0];
+            string invoiceGuid = entity.invoiceid.Value.ToString();
+            string invName = entity.name;
+
+            //transmit GUID & name to for creation with output dictionary parametr 
+            invoiceParams = new SortedDictionary<string, string>();
+            invoiceParams.Add("carid", invoiceGuid);
+            invoiceParams.Add("name", invName);
+
+            //check if invoice detail exists
+            attr_value = null;
+            attr_value = new SortedDictionary<string, string>();
+
+            attr_value.Add("invoiceid", invoiceGuid.ToString());
+            result = Factory.BusinessEntityByAttribute(service, EntityName.invoicedetail, attr_value);
+            invoicedetail entity1 = null;
+            if (result.BusinessEntities.Length > 0)
+            {
+                for (int i = 0; i < result.BusinessEntities.Length; i++)
+                {
+                    entity1 = (invoicedetail)result.BusinessEntities[i];
+                    if (entity1.new_rehev.name == carN)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        //outGuid = new Guid("00000000-0000-0000-0000-000000000000");
+        invoiceParams = null;
+        return false;
+    }
+
+    internal static bool IfEntityExistsMultiParams(CrmService service, EntityName entityName, SortedDictionary<string, string> attr_value)
+    {
+        bool answer = false;
+        int i = 0;
+        BusinessEntityCollection result = null;
+
+        try
+        {
+            ConditionExpression[] conditions = new ConditionExpression[attr_value.Count];
+
+            //creating condition genery
+            foreach (KeyValuePair<string, string> kvp in attr_value)
+            {
+                conditions[i] = new ConditionExpression();
+                conditions[i].AttributeName = kvp.Key;
+                conditions[i].Operator = ConditionOperator.Equal;
+                conditions[i].Values = new string[] { kvp.Value };
+                i++;
+
+            }
+
+
+            FilterExpression filter = new FilterExpression();
+            filter.FilterOperator = LogicalOperator.And;
+            filter.Conditions = conditions;
+
+
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = entityName.ToString();
+            query.Criteria = filter;
+
+
+            result = service.RetrieveMultiple(query);
+
+            if (result.BusinessEntities.Length > 0)
+            {
+                answer = true;
+            }
+
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            throw new Exception("Wrong plugin execution!\n" + s.Message + "\n" + s.StackTrace + s.Data);
+        }
+
+
+        return answer;
+    }
+
+    internal static decimal MaamValueOfPeriod(CrmService service, string taarihHisbonit)
+    {
+        BusinessEntityCollection result = null;
+        decimal maam = 0;
+
+        try
+        {
+
+            ConditionExpression cond1 = new ConditionExpression();
+            cond1.AttributeName = "new_start_date";
+            cond1.Operator = ConditionOperator.OnOrBefore;
+            cond1.Values = new string[] { taarihHisbonit };
+
+
+            ConditionExpression cond2 = new ConditionExpression();
+            cond2.AttributeName = "new_end_date";
+            cond2.Operator = ConditionOperator.Null;
+
+            ConditionExpression[] conditionsOfLastPeriod = { cond1, cond2 };
+
+            FilterExpression filter1 = new FilterExpression();
+            filter1.FilterOperator = LogicalOperator.And;
+            filter1.Conditions = conditionsOfLastPeriod;
+
+
+            ConditionExpression cond3 = new ConditionExpression();
+            cond3.AttributeName = "new_start_date";
+            cond3.Operator = ConditionOperator.OnOrBefore;
+            cond3.Values = new string[] { taarihHisbonit };
+
+
+            ConditionExpression cond4 = new ConditionExpression();
+            cond4.AttributeName = "new_end_date";
+            cond4.Operator = ConditionOperator.OnOrAfter;
+            cond4.Values = new string[] { taarihHisbonit };
+
+            ConditionExpression[] conditionsOfEndedPeriod = { cond3, cond4 };
+
+            FilterExpression filter2 = new FilterExpression();
+            filter2.FilterOperator = LogicalOperator.And;
+            filter2.Conditions = conditionsOfEndedPeriod;
+
+
+
+            FilterExpression filter = new FilterExpression();
+            filter.FilterOperator = LogicalOperator.Or;
+            filter.Filters = new FilterExpression [] {filter1, filter2};
+            //filter.Conditions = conditions;
+
+
+            QueryExpression query = new QueryExpression();
+            query.ColumnSet = new AllColumns();
+            query.EntityName = EntityName.new_maam.ToString();
+            query.Criteria = filter;
+
+            result = service.RetrieveMultiple(query);
+
+            if (result.BusinessEntities.Length > 0)
+            {
+
+                new_maam entity = (new_maam)result.BusinessEntities[0];
+                if (entity != null && entity.new_maam1 != null)
+                {
+                    maam = entity.new_maam1.Value;
+                }
+                else maam = 0;
+                
+            }
+
+        }
+        catch (System.Web.Services.Protocols.SoapException s)
+        {
+            throw new Exception("Wrong plugin execution!\n" + s.Message + "\n" + s.StackTrace + s.Data);
+        }
+
+        return maam;
+    }
+
+    #endregion Queries  
+
+
+    #region Functions
+
+
+    internal static SortedDictionary<string, string> ReadFromConfig(List<string> names)
+    {
+        SortedDictionary<string,string> results = new SortedDictionary<string,string>();
+        string val = "";
+        string k = "";
+
+
+        foreach (string s in names)
+			{
+                if ((val = ConfigurationManager.AppSettings[s]) != null)
+                {
+                    //remove " ' " from start & end of key
+                    if (s.Trim().Length != 0)
+                    {
+                        k = s;
+                        k = k.Remove(k.Length - 1, 1);
+                        k = k.Remove(0, 1);
+                    }
+
+                    try
+                    {
+                        results.Add(k, val);
+                    }
+                    catch (Exception) { continue; }
+                }			 
+			}
+            return results;
+    }
+
+    internal static void WriteLogToIISdirectory(SortedDictionary<string, string> dictionary , string path)
+    {
+         AppSettingsReader appr = new AppSettingsReader();
+        string fileName = appr.GetValue("fileName", typeof(string)).ToString();
+
+        string _path = path + fileName;
+        //delete previuse one
+        File.Delete(_path);
+
+
+        FileStream fs = new FileStream(_path, FileMode.OpenOrCreate, FileAccess.Write);
+
+        StreamWriter sw = new StreamWriter(fs);
+
+        try
+        {
+            foreach (KeyValuePair<string, string> logLine in dictionary)
+            {
+                sw.WriteLine(System.String.Format("{0}: {1}.", logLine.Key, logLine.Value));
+            }
+        }
+        finally
+        {
+            sw.Flush();
+            sw.Close();
+        }
+
+    }
+
+    internal static void WriteLog(SortedDictionary<string, string> dictionary)
+    {
+        AppSettingsReader appr = new AppSettingsReader();
+
+
+        string filePath = appr.GetValue("logFilePath", typeof(string)).ToString();
+        string directoryPath = appr.GetValue("logDirectoryPath", typeof(string)).ToString();
+
+
+        if (!Directory.Exists(directoryPath))
+        {
+            Directory.CreateDirectory(directoryPath);
+        }
+
+        if (File.Exists(filePath))
+        {
+            File.Delete(filePath);
+        }
+ 
+        FileStream fs = new FileStream(filePath, FileMode.OpenOrCreate, FileAccess.Write);
+
+        StreamWriter sw = new StreamWriter(fs);
+        //StreamWriter sw = 
+        //File.AppendText(appr.GetValue("logFilePath", typeof(string)) + "\\Logfile.txt"); 
+        try
+        {
+            foreach (KeyValuePair<string, string> logLine in dictionary)
+            {
+                sw.WriteLine(System.String.Format("{0}: {1}.", logLine.Key, logLine.Value));
+            }
+        }
+        finally
+        {
+            sw.Flush();
+            sw.Close();
+        }
+
+    }
+
+    internal static byte[] ReadLogBytes(string path)
+    {
+
+        AppSettingsReader appr = new AppSettingsReader();
+        string fileName = appr.GetValue("fileName", typeof(string)).ToString();
+
+        string _path = path + fileName;
+
+
+        StreamReader sr = new StreamReader(_path, Encoding.GetEncoding(1255));
+
+        string logContent = sr.ReadToEnd();
+        byte[] downloadBytes = Encoding.GetEncoding(1255).GetBytes(logContent);
+
+        return downloadBytes;
+
+    }
+
+    internal static string DefaultHelper(string entityName)
+    {
+
+        object en = Enum.Parse(typeof(EntityName), entityName);
+        string result = null;
+
+        using (CrmService service = Factory.GetCrmService())
+        {
+            BusinessEntityCollection results = null;
+            SortedDictionary<string, string> parameters = new SortedDictionary<string,string>();
+            
+
+            switch (entityName)
+            {
+                case "account":
+                    {
+                        parameters.Add("name", "11111111");                        
+                    }
+                    break;
+                case "pricelevel":
+                    {
+                        parameters.Add("name", "מחירון ברירת מחדל");
+                    }
+                    break;
+                case "transactioncurrency":
+                    {
+                        parameters.Add("currencyname", "שקל חדש");
+                    }
+                    break;
+                case "uom":
+                    {
+                        parameters.Add("name", "יחידה");
+                    }
+                    break;
+                case "new_costcenter":
+                    {
+                        parameters.Add("new_name", "111111111");
+                    }
+                    break;
+
+
+            }
+
+            results = BusinessEntityByAttribute(service, (EntityName)en, parameters);
+            if (results.BusinessEntities.Length > 0)
+            {
+
+                result = ((Key)GetAttribute(results.BusinessEntities[0], entityName + "id")).Value.ToString();
+                
+            }
+        }
+      
+        return result; 
+    }
+
+    internal static new_sapakim Providers(BusinessEntityCollection providers, string invoiceType)
+    {
+        //find correct provider(sapak)
+        new_sapakim entity = null;
+        for (int i = 0; i < providers.BusinessEntities.Length; i++)
+        {
+            entity = (new_sapakim)providers.BusinessEntities[i];
+            if (entity.new_name == invoiceType)
+            {
+                return entity;
+            }
+        }
+
+        return entity;
+    }
+
+
+    #endregion Functions
+
+
+    #region Converters
+
+
+    internal static  SortedDictionary<string,string>  RowCellToHash(System.Data.DataRow[] dr, int cellNumber)
+    {
+        SortedDictionary<string,string> result = new SortedDictionary<string,string>();
+
+        for (int i = 0; i < dr.Length; i++)
+        {
+            if (!result.ContainsKey(dr[i][cellNumber].ToString()))
+            {
+                result.Add(dr[i][cellNumber].ToString(),dr[i][cellNumber+1].ToString());
+            }
+        }
+
+        return result;
+    }
+
+    //converts taarihKnya from "090415"(yymmdd) to the last date of the given month
+    internal static DateTime SonolDatesLastMonthDay(string input)
+    {
+        DateTime result = new DateTime();
+        int NofDays = 0;
+
+        NofDays = DateTime.DaysInMonth(ConvertStr_Int("20" + input.Substring(0, 2)), ConvertStr_Int(input.Substring(2, 2)));
+
+        result = new DateTime(ConvertStr_Int("20" + input.Substring(0, 2)), ConvertStr_Int(input.Substring(2, 2)), NofDays);
+                
+        return result;
+    }
+
+    //converts taarihKnya from "090415"(yymmdd) to datetime
+    internal static DateTime SonolDates(string input)
+    {
+        DateTime result = new DateTime();
+
+        result = new DateTime(ConvertStr_Int("20" + input.Substring(0, 2)), ConvertStr_Int(input.Substring(2, 2)), ConvertStr_Int(input.Substring(4, 2)));
+
+        return result;
+    }
+
+    //converts taarihTikun from "1/2009"(month/year) to the last date of the given month
+    internal static DateTime MonthYear_ToDate(string input)
+    {
+        DateTime result = new DateTime();
+        int NofDays = 0;
+
+        char [] delimeter = new char[] {'/'};
+        string[] rowsIn = input.Split(delimeter); 
+
+        NofDays = DateTime.DaysInMonth(ConvertStr_Int(rowsIn[1]), ConvertStr_Int(rowsIn[0]));
+
+        result = new DateTime(ConvertStr_Int(rowsIn[1]), ConvertStr_Int(rowsIn[0]), NofDays);
+
+        //return result.ToShortDateString();
+        return result;
+
+    }
+
+    // replace (") in hebrew for  (' ').
+    internal static string ReplacePcick(string S)
+    {
+        bool ok = false;
+        int position;
+        string oldS, newS, justS, insS;
+
+        if (S == "")
+        {
+            return "";
+        }
+        oldS = S;
+        justS = "";
+
+        while ((position = oldS.IndexOf("\"\"")) >= 0)
+        {
+
+            newS = oldS.Substring(0, position + 1);
+            oldS = oldS.Substring(position + 1);
+
+            insS = newS.Insert(position + 1, "'");
+            justS += insS;
+            ok = true;
+        }
+
+        if (ok)
+        {
+            justS += oldS;
+        }
+        else return oldS;
+
+        return justS;
+    }
+
+    //parce  % to decimal
+    internal static decimal Maam(string maam)
+    {
+        string _maam = maam;
+        string m = null;
+        decimal result = 0;
+
+        for (int i = 0; i < _maam.Length; i++)
+        {
+            if (_maam[i] == '%')
+            {
+                break;
+            }
+            m += _maam[i];
+        }
+        try
+        {
+            result = Convert.ToDecimal(m);
+        }
+        catch (Exception) { return result; }
+        return result;
+    }
+
+    static public CrmDateTime ConvertToCRMDateTime(DateTime dateTime)
+    {
+        CrmDateTime crmDateTime = new CrmDateTime();
+        crmDateTime.date = dateTime.ToShortDateString();
+        crmDateTime.time = dateTime.ToShortTimeString();
+        TimeSpan offset = TimeZone.CurrentTimeZone.GetUtcOffset(dateTime);
+        string sOffset = string.Empty;
+        if (offset.Hours < 0)
+        {
+            sOffset = "-" + (offset.Hours * -1).ToString().PadLeft(2, '0');
+        }
+        else
+        {
+            sOffset = "+" + offset.Hours.ToString().PadLeft(2, '0');
+        }
+
+        sOffset += offset.Minutes.ToString().PadLeft(2, '0');
+        //dateTime = dateTime.AddHours(offset.Hours);
+        crmDateTime.Value = dateTime.ToString(string.Format("yyyy-MM-ddTHH:mm:ss{0}", sOffset));
+        return crmDateTime;
+    }
+
+    //makes spaces between words equal to only space
+    internal static string StringSpaceCorrector(string incomeString)
+    {
+        string result = null;
+        char space = ' ';
+        string currentString = incomeString.Trim();
+
+        if (incomeString != null)
+        {
+            for (int i = 0; i < currentString.Length; i++)
+            {
+                if (currentString[i] == space && currentString[i + 1] == space) i++;
+                result += currentString[i];
+            }
+        }
+
+        return result;
+    }
+
+    internal static decimal ConvertStr_Dec(string IncomValue)
+    {
+        decimal OutcomValue = 0;
+        bool result = false;
+
+        if (IncomValue != null)
+        {
+            result = Decimal.TryParse(IncomValue,out OutcomValue);
+            //OutcomValue = Convert.ToDecimal(IncomValue);
+        }
+        return OutcomValue;
+    }
+
+    internal static int ConvertStr_Int(string IncomValue)
+    {
+        int OutcomValue = 0;
+        bool result = false;
+
+        if (IncomValue != null)
+        {
+            result = Int32.TryParse(IncomValue, out OutcomValue);          
+        }
+        return OutcomValue;
+    }
+
+    internal static BusinessEntity Converter(DynamicEntity entity, Type entType)
+    {
+        string coreEntityName = entity.Name;
+
+        ConstructorInfo init = entType.GetConstructor(new Type[] { });
+        object ent = init.Invoke(new object[] { });
+
+        foreach (Property p in entity.Properties)
+        {
+            PropertyInfo entProp = entType.GetProperty(p.Name);
+            if (null == entProp)
+            {
+                Console.WriteLine("Could not find attribute {0} on entity {1}.", p.Name, coreEntityName);
+            }
+            else
+            {
+                entProp.SetValue(ent, GetAttribute(entity, p.Name), null);
+            }
+        }
+        return (BusinessEntity)ent;
+    }
+
+    //removes "-" from license plate's numbers string representation
+    internal static string LicensePlateCorrector(string carNumber)
+    {
+        string result = null;
+
+        char[] delimeters = {'-',' ' };
+        string[] numberPart = carNumber.Split(delimeters, StringSplitOptions.RemoveEmptyEntries);
+
+        for (int i = 0; i < numberPart.Length; i++)
+        {
+            result += numberPart[i];
+        }
+
+        return result;
+    }
+
+    internal static string TurnOutString(string input)
+    {
+        StringBuilder sb = new StringBuilder(input.Length, input.Length);
+
+        if (input != null)
+        {
+            for (int i = input.Length - 1; i >= 0; i--)
+            {
+                sb.Append(input[i]);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+
+    #endregion Converters
+
+
+    #region Helpers
+
+    internal static List<string> InvoiceNumbersCollection(System.Data.DataRow[] tempRowsSet, int columnNumber)
+    {
+        List<string> result = new List<string>();
+        string current = "";
+
+        if (tempRowsSet != null)
+        {
+            for (int i = 0; i < tempRowsSet.Length; i++)
+            {
+                current = tempRowsSet[i][columnNumber].ToString();
+                if (!result.Contains(current))
+                {
+                     result.Add(current);
+                }              
+            }
+        }
+
+        return result;
+    }
+
+    internal static string AddDelimetersDateString(string dataString)
+    {
+        string result = "";
+        result += dataString.Substring(0, 2).Trim() + "/";
+        result += dataString.Substring(2, 2).Trim() + "/";
+        result += dataString.Substring(4, 4);
+        return result;
+    
+    }
+
+    internal static object GetAttribute(BusinessEntity entity, string attribute)
+    {
+        if (entity.GetType() == typeof(DynamicEntity))
+        {
+            DynamicEntity de = (DynamicEntity)entity;
+            foreach (Property prop in de.Properties)
+            {
+                if (prop.Name == attribute)
+                {
+                    PropertyInfo propInfo = prop.GetType().GetProperty("Value");
+                    return propInfo.GetValue(prop, null);
+                }
+            }
+            return null;
+        }
+        else
+        {
+            PropertyInfo propInfo = entity.GetType().GetProperty(attribute);
+            return propInfo.GetValue(entity, null);
+        }
+    }
+
+    internal static systemuser RetrieveCurrentCRMUser(CrmService service)
+    {
+        systemuser result = null;
+
+        // Create the request object.
+        WhoAmIRequest userRequest = new WhoAmIRequest();
+
+        // Execute the request.
+        WhoAmIResponse user = (WhoAmIResponse)service.Execute(userRequest);
+
+        result = RetrieveCRMUser(service, user.UserId);
+
+        return result;
+    }
+
+    internal static systemuser RetrieveCRMUser(CrmService service, Guid userId)
+    {
+        systemuser result = null;
+
+        // Create the column set object that indicates the fields to be retrieved.
+        //ColumnSet cols = new ColumnSet();
+        AllColumns cols = new AllColumns();
+
+        // Set the properties of the column set.
+        //cols.Attributes = new string[] { "fullname", "systemuserid", "businessunitid" };
+
+        // Create the target object for the request.
+        TargetRetrieveSystemUser target = new TargetRetrieveSystemUser();
+
+        // Set the properties of the target object.
+        // EntityId is the GUID of the record being retrieved.
+        target.EntityId = userId;
+
+        // Create the request object.
+        RetrieveRequest retrieve = new RetrieveRequest();
+
+        // Set the properties of the request object.
+        retrieve.Target = target;
+        retrieve.ColumnSet = cols;
+
+        // Execute the request.
+        RetrieveResponse retrieved = (RetrieveResponse)service.Execute(retrieve);
+
+        result = (systemuser)retrieved.BusinessEntity;
+
+        return result;
+    }
+
+
+    #endregion Helpers
+
+
+  
+}
